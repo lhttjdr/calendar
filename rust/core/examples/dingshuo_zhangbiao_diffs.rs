@@ -97,7 +97,7 @@ struct Diff {
 /// 《新唐书》本纪多据实录，与《旧唐书》同级（两书同条互见只算一证，见 [`lineage`]）；《南史》《北史》《新五代史》节录前史，
 /// 与前史同条者按前史计、不重计（同一史源取最高一级），前史无者才为 E；《后汉书》《晋书》为 E。
 fn book_level(book: &str, shuo: bool) -> char {
-    if ["houhanshu", "jinshu", "nanshi", "beishi", "xinwudaishi"].iter().any(|b| book.starts_with(b)) {
+    if ["houhanshu", "jinshu", "nanshi", "beishi", "xinwudaishi", "《宋史全文》"].iter().any(|b| book.starts_with(b)) {
         'E'
     } else if shuo {
         'C'
@@ -335,7 +335,7 @@ fn main() {
         }
     }
 
-    // 明、清实录月首书朔（C 级，当朝实录）：明实录（data/calendar/mingshilu_shuo.csv）、清实录（qingshilu_shuo_xinfa.csv）；
+    // 明、清实录月首书朔（C 级，当朝实录）：明实录（data/calendar/mingshilu_shuo.csv）、清实录（qingshilu_shuo_xinfa.csv），他朝实录、会要（shilu_huiyao_shuo.csv）；
     // 明实录校勘表（mingshilu_jiaokan.csv）已判馆本讹、诸本同讹、录文抽取误或存疑者照其结论不计（列入书朔栏并注「校勘表」）
     if on("shilu") {
         let jiaokan: HashMap<(i32, u8, bool), String> = parse_csv(&read("data/calendar/mingshilu_jiaokan.csv"))
@@ -352,6 +352,12 @@ fn main() {
         for r in parse_csv(&read("data/calendar/qingshilu_shuo_xinfa.csv")).into_iter().filter(|r| r.len() > 8 && !r[0].starts_with('#') && r[0] != "年") {
             if let (Ok(y), Ok(m)) = (r[0].parse::<i32>(), r[2].parse::<u8>()) {
                 lu.push((y, m, r[3] == "1", r[4].clone(), "清实录"));
+            }
+        }
+        // 他朝实录、会要（shilu_huiyao_shuo.csv，C 级）
+        for r in parse_csv(&read("data/calendar/shilu_huiyao_shuo.csv")).into_iter().filter(|r| r.len() > 6 && !r[0].starts_with('#') && r[0] != "年") {
+            if let (Ok(y), Ok(m)) = (r[0].parse::<i32>(), r[1].parse::<u8>()) {
+                lu.push((y, m, r[2] == "1", r[3].clone(), Box::leak(format!("《{}》", r[4]).into_boxed_str())));
             }
         }
         // 校勘表判「张表误」而录文书朔表未收之月（1378 年八月「八月庚子朔」，太祖实录卷一百十九，录文抽取漏）：以校勘表所录馆本朔补

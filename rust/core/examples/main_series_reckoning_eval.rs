@@ -568,6 +568,19 @@ fn main() {
                 lu.push((y, m, r[3] == "1", r[4].clone(), format!("《清实录》第 {} 册卷 {} 书页 {}「{}」", r[5], r[6], r[7], r[8].chars().take(20).collect::<String>()), "qingshilu"));
             }
         }
+        // 他朝实录、会要（shilu_huiyao_shuo.csv，C 级）：如《宋太宗實錄》残本
+        for r in parse_csv(&read("data/calendar/shilu_huiyao_shuo.csv")).into_iter().filter(|r| r.len() > 6 && !r[0].starts_with('#') && r[0] != "年") {
+            if let (Ok(y), Ok(m)) = (r[0].parse::<i32>(), r[1].parse::<u8>()) {
+                let what = format!("《{}》{}「{}」", r[4], r[5], r[6].chars().take(20).collect::<String>());
+                // 等级列：C（当朝实录、会要）或 E（后修，如《宋史全文》）
+                let lv = if r.get(8).is_some_and(|x| x == "E") { 'E' } else { 'C' };
+                // 两家相同之月：一条即为证（合两家为有证，不合为同误）
+                if let Some(rj) = reck.get(&y).and_then(|ms| ms.iter().find(|e| e.1 == m && e.2 == (r[2] == "1")).map(|e| e.0)) {
+                    same_ev.entry((y, m, r[2] == "1")).or_default().shuo.push((gz(rj) == r[3], lv, false, format!("{what}「{}朔」", r[3])));
+                }
+                lu.push((y, m, r[2] == "1", r[3].clone(), what, if lv == 'E' { "shilu_huiyao_E" } else { "shilu_huiyao" }));
+            }
+        }
         // 校勘表判「张表误」而录文书朔表未收之月（1378 年八月，录文抽取漏）：以校勘表所录馆本朔补
         for r in parse_csv(&read("data/calendar/mingshilu_jiaokan.csv")).into_iter().filter(|r| r.len() > 10 && !r[0].starts_with('#') && r[0] != "年") {
             if let (Ok(y), Ok(m)) = (r[0].parse::<i32>(), r[1].parse::<u8>()) {
@@ -587,7 +600,8 @@ fn main() {
                     znotes.entry((d.2, d.3 .0, d.3 .1, d.3 .2)).or_default().push(format!("{what}合{}，明实录校勘表：{j}——照校勘表不计", if sr { "推步" } else { "张表" }));
                     continue;
                 }
-                d.5.push(ZEv { sup_r: sr, lv: 'C', what: what.clone(), book: book.to_string(), hard: true });
+                let lv = if book == "shilu_huiyao_E" { 'E' } else { 'C' };
+                d.5.push(ZEv { sup_r: sr, lv, what: what.clone(), book: book.to_string(), hard: lv == 'C' || !on("e2") });
             }
         }
     }
