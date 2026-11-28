@@ -11,13 +11,16 @@
    该级检验月数不足 20 者往下取；三级合计仍不足 20 者为「检验稀少」，不估计。汉初颛顼历的实物是拟合合朔改正 δ 所用，
    不是独立检验，记「实物定参」，区间上界取实物仍定不下来之月（区间未定 + 段界未定）占比。
 2. 推步可能不合之月：只计成因指向推步或实历之月（当时文字含汉简与墓志等）——
-   - 史书（C 级）：同误之月，除去有「据」之史文讹误或纪日抽取误者、平朔时代食日书朔者；余下之中，有明书朔差一二日者，
-     或主因为「行用之历不同」「无从判断」者，计为推步可能不合（差三日以上而无「据」者是系月、月名之事，推步不能差这么多）。
+   - 史书（C 级）：同误之月，除去有「据」之史文讹误或纪日抽取误者、平朔时代食日书朔者；余下之中，明书朔、当时文字差一二日者，
+     或纪日所需月界移动一二日者，计为推步可能不合（成因不论改历之年、代推还是无从判断；差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计）。
      ②（证据证推步误）之月亦计。
-   - 汉简（B 级）：同误之月中判「合前后月（月名、年号抄误或闰位异）」或「待核」者计；差十日以上判抄误、释读误者不计。
+   - 汉简（B 级）：同误之月中判「合前后月（月名、年号抄误或闰位异）」或「待核」者计；差十日以上判抄误、释读误者不计；
+     合前后月之简若同年前后二月内皆有简合两家，则该年月名不能整体错一月，判月名、年号之讹，不计。
    - 实物（A 级）：不合即计。
-3. 不合率 p = 可能不合月数 / 检验月数，区间为 Wilson 95%。这是上界：所计之月仍可能是史书之误。
-4. 无证之月的估计错月 = 该历 p 之和；检验稀少之历借全部已检验月份的总不合率估计，单列。
+3. 不合率 p = 可能不合月数 / 检验月数（逐历表另列 Wilson 95%）。所计之月仍可能是史书之误，故偏高。
+   外推用经验贝叶斯：诸历不合率先验 Beta(a, b) 按矩估计，各历后验 Beta(a+k, b+n−k)，检验月少之历向总不合率收缩。
+4. 无证之月的估计错月 = 该历 p 之和；检验稀少之历借全部已检验月份的总不合率估计，单列。两家互异无据之月，按互异而有证之月中
+   主序列所取一家错者之比估计。点估计取后验均值，合计之 95% 区间按各历后验独立抽样求得；各项上界相加另列为最保守之界。
 
 输出：doc/calendar/rili-credibility.md（方法、总账、逐朝代、逐历、待核月清单）、data/calendar/rili_credibility_decades.csv（逐十年）。
 
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import csv
 import math
+import random
 import re
 from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
@@ -39,6 +43,7 @@ QINHAN = ROOT / "doc/calendar/qinhan-shiwu-checks.md"
 OUT_MD = ROOT / "doc/calendar/rili-credibility.md"
 OUT_CSV = ROOT / "data/calendar/rili_credibility_decades.csv"
 MIN_N = 20
+MC_N = 20000
 ERAS = [(-221, -104, "秦—汉初"), (-104, 220, "两汉"), (220, 589, "魏晋南北朝"), (589, 960, "隋唐五代"), (960, 1279, "宋"),
         (1279, 1368, "元"), (1368, 1644, "明"), (1644, 1912, "清")]
 TIER_NAME = {"A": "实物检验", "fit": "实物定参", "B": "当时文字检验", "C": "史书检验", "few": "检验稀少"}
@@ -69,13 +74,30 @@ def tongwu_residual():
             continue
         if any("食日书朔" in r["细目"] for r in v):
             continue
-        small = [r for r in v if r["证据类"] == "明书朔" and re.fullmatch(r"[+-]?\d+", r["差日"]) and abs(int(r["差日"])) <= 2]
-        pool = [r for r in v if r["强度"] == "据"] or v
-        top = Counter(r["成因"] for r in pool).most_common(1)[0][0]
-        if small or top in ("行用之历不同", "无从判断"):
-            r0 = small[0] if small else pool[0]
+        # 推步（或当时实历）能差的只是朔日一二日：明书朔、当时文字差一二日者，纪日所需月界移动一二日者。
+        # 差三日以上（含差约一月而非邻月之朔）是系月、系年、干支之讹，推步不能差这么多，不计。
+        def shift_ok(r):
+            if r["证据类"] in ("明书朔", "当时文字") and re.fullmatch(r"[+-]?\d+", r["差日"]):
+                return abs(int(r["差日"])) <= 2
+            return r["证据类"] == "纪日" and r["细目"].startswith("距月界")
+        small = [r for r in v if shift_ok(r)]
+        if small:
+            r0 = small[0]
             out[k] = f"{r0['证据原文'][:16]}（差 {r0['差日']} 日；{r0['成因']}：{r0['细目'][:24]}）"
     return out
+
+
+def eb_prior(kn):
+    """诸历 (k, n) 之 Beta 先验矩估计：均值取总不合率，历间真方差 = 加权样本方差 − 平均抽样方差；不足以估者取等效样本 50。"""
+    K, N = sum(k for k, _ in kn), sum(n for _, n in kn)
+    m = (K + 0.5) / (N + 1)
+    w = [n / N for _, n in kn]
+    var_obs = sum(wi * (k / n - m) ** 2 for wi, (k, n) in zip(w, kn))
+    var_samp = sum(wi * m * (1 - m) / n for wi, (_, n) in zip(w, kn))
+    v = var_obs - var_samp
+    s = m * (1 - m) / v - 1 if v > 0 else 50.0
+    s = max(s, 2.0)
+    return m * s, (1 - m) * s
 
 
 def hanjian_months():
@@ -91,6 +113,22 @@ def hanjian_months():
         y = -int(m.group(2)) + 1 if m.group(1) else int(m.group(2))
         hj[(y, c[3])].append((c[11], c[12][:20]))
     return hj
+
+
+MONTH_N = {"正": 1, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12}
+
+
+def month_no(lab: str):
+    """简文日期之月序（闰月记作 x.5）：「建昭3年五月」→ 5；「鸿嘉3年閏九月」→ 9.5；不明者 None。"""
+    m = re.search(r"年(閏|闰)?(十[一二]?|[正一二三四五六七八九])月$", lab)
+    if not m:
+        return None
+    return MONTH_N[m.group(2)] + (0.5 if m.group(1) else 0)
+
+
+def bracketed(conf: set, n) -> bool:
+    """月序 n 之前二月内、之后二月内皆有有证之月。"""
+    return n is not None and any(n - 2 <= c < n for c in conf) and any(n < c <= n + 2 for c in conf)
 
 
 def hanjian_li(y: int) -> str:
@@ -124,7 +162,14 @@ def main():
                 s["ev"][G][1] += 1
                 s["res"].append((f"{r['年']}年{r['月']}月", G, resid.get(k, "证据证推步误")))
     hj_conf = 0
-    for (y, lab), cls in hanjian_months().items():
+    hjm = hanjian_months()
+    # 同年有证之月（月序）：合前后月之简若前后二月内皆有简合两家，则该年月名不能整体错一月（闰位异），此简是月名、年号之讹
+    conf_by_year = defaultdict(set)
+    for (y, lab), cls in hjm.items():
+        n = month_no(lab)
+        if n and any(c == "有证" for c, _ in cls):
+            conf_by_year[y].add(n)
+    for (y, lab), cls in hjm.items():
         if not -104 <= y <= 236:
             continue
         li = hanjian_li(y)
@@ -134,6 +179,8 @@ def main():
         if any(c == "有证" for c, _ in cls):
             e[0] += 1
             hj_conf += 1
+        elif any("合前后月" in c for c, _ in cls) and not any("待核" in c for c, _ in cls) and bracketed(conf_by_year[y], month_no(lab)):
+            e[0] += 1  # 前后皆有证：月名讹，非闰位异
         elif any("合前后月" in c or "待核" in c for c, _ in cls):
             e[0] += 1
             e[1] += 1
@@ -164,6 +211,11 @@ def main():
     led = Counter()
     exp = dict(p=0.0, lo=0.0, hi=0.0)
     few = dict(n=0)
+    wz = Counter()
+    # 两家互异而有证之月：主序列所取（逐历缺省皆取推步）对者为①、错者为②，以其比例估无证之互异月取错之率
+    hd = Counter(r["分类"][0] for r in rows if r["分类"][:1] in "①②")
+    hd_k, hd_n = hd["②"], hd["①"] + hd["②"]
+    hd_p, (hd_lo, hd_hi) = (hd_k / hd_n if hd_n else 0.5), wilson(hd_k, hd_n)
     for r in rows:
         f, k, s = r["分类"], (r["历"], r["年"], r["月"]), seg[r["历"]]
         if f == "有证" or f.startswith("①"):
@@ -182,8 +234,19 @@ def main():
                 exp["p"] += s["p"]
                 exp["lo"] += s["lo"]
                 exp["hi"] += s["hi"]
+                wz[r["历"]] += 1
     total = len(rows)
 
+    eb_a, eb_b = eb_prior([(seg[li]["k"], seg[li]["n"]) for li in seg if seg[li]["tier"] not in ("few", "fit") and seg[li]["n"]])
+    post = {li: (eb_a + sg["k"], eb_b + sg["n"] - sg["k"]) for li, sg in seg.items()}
+    # 各历后验均值与 95% 区间（抽样）：逐十年、逐朝代之估计皆用之（汉初实物定参取 0 至上界均匀）
+    rq = random.Random(1128)
+    for li, sg in seg.items():
+        if sg["tier"] == "fit":
+            sg["pm"], sg["qlo"], sg["qhi"] = sg["hi"] / 2, sg["hi"] * 0.025, sg["hi"] * 0.975
+            continue
+        xs = sorted(rq.betavariate(*post[li]) for _ in range(4000))
+        sg["pm"], sg["qlo"], sg["qhi"] = post[li][0] / sum(post[li]), xs[100], xs[3900]
     # 逐十年
     bins = OrderedDict()
     for r in rows:
@@ -195,11 +258,11 @@ def main():
         b["li"][r["历"]] += 1
         if s["tier"] != "few":
             b["t"] += 1
-            b["e"] += s["p"]
-            b["lo"] += s["lo"]
-            b["hi"] += s["hi"]
+            b["e"] += s["pm"]
+            b["lo"] += s["qlo"]
+            b["hi"] += s["qhi"]
     with open(OUT_CSV, "w", encoding="utf-8", newline="") as fh:
-        fh.write("# 主序列逐十年历日可信度（scripts/calendar_data/rili_credibility.py 生成，勿手改）。估计不合为推步可能不合月数之期望（上界），区间为各历 Wilson 95% 之和。\n")
+        fh.write("# 主序列逐十年历日可信度（scripts/calendar_data/rili_credibility.py 生成，勿手改）。估计不合为推步可能不合月数之后验均值（经验贝叶斯），上下限为各历后验 95% 分位之和（逐十年之界偏宽）。\n")
         w = csv.writer(fh)
         w.writerow(["十年起", "月数", "实物检验", "实物定参", "当时文字检验", "史书检验", "检验稀少", "已估计月数", "估计不合", "估计不合下限", "估计不合上限", "所行之历"])
         for d, b in bins.items():
@@ -215,8 +278,8 @@ def main():
          "- **检验等级**：A 实物（整年、单月实物历日）→ B 当时文字（汉简公文书，见 [hanjian-checks.md](hanjian-checks.md)；墓志、碑等，`data/calendar/dangshi_wenzi_shuo.csv`）→ C 史书（本纪明书朔、纪日、后修，见 [benji-checks.md](benji-checks.md)），"
          f"该级检验不足 {MIN_N} 月者往下取，三级合计仍不足者为「检验稀少」。汉初颛顼历的实物是拟合合朔改正 δ 所用（[qin-han-calendar-evaluation.md](qin-han-calendar-evaluation.md)），不是独立检验，记「实物定参」。",
          "- **推步可能不合**：证据与推步不合之月，先按 [tongwu-causes.md](tongwu-causes.md) 逐条查成因。有「据」之史文讹误（校勘记、已考讹误、判语、同书相邻朔距不可能）、纪日抽取误、平朔时代食日书朔，都是证据之误，不计；"
-         "余下之中，明书朔与推步差一二日者（进朔、退朔、以晦为朔之类），或主因为改历之年、代推之段、无从判断者，计为推步可能不合。差三日以上而无「据」者是系月、月名之事，推步不能差这么多，不计。汉简之条，判「合前后月」「待核」者计，差十日以上判抄误者不计。",
-         "- **不合率**：可能不合月数 / 检验月数，区间 Wilson 95%。所计之月仍可能是史书之误，故为**上界**。",
+         "余下之中，明书朔、当时文字与推步差一二日者（进朔、退朔、以晦为朔之类），或纪日所需月界移动一二日者，计为推步可能不合，成因不论改历之年、代推之段还是无从判断。差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计。汉简之条，判「合前后月」「待核」者计，差十日以上判抄误者不计；合前后月之简同年前后二月内皆有简合两家者，该年月名不能整体错一月（闰位异），是月名、年号之讹，亦不计。",
+         "- **不合率**：可能不合月数 / 检验月数，区间 Wilson 95%。所计之月仍可能是史书之误，故偏高。外推时用经验贝叶斯：诸历不合率之先验按矩估计，检验月少之历向总不合率收缩，免得 0/30 之历当作 0、或按 Wilson 上界当作 10%。",
          "- **外推**：无证之月的估计错月 = 该历不合率之和。外推的前提是有证之月与无证之月同质（有证之月多是本纪记了事的月份），此前提未经检验。", "",
          "## 二、总账", "",
          "| 类别 | 月数 | 占比 | 说明 |", "|---|---|---|---|",
@@ -227,11 +290,30 @@ def main():
          f"| 无证 | {led['无证']} | {pct(led['无证'] / total)} | 只有推步 |",
          f"| 合计 | {total} | 100% | |", "",
          f"无证之月中，所属之历已检验者估计错 **{exp['p']:.0f}** 月（区间 {exp['lo']:.0f}—{exp['hi']:.0f}）；检验稀少之历 {few['n']} 月，借全部已检验月份的总不合率 {pct(pool_p)}（{pct(pool_lo)}—{pct(pool_hi)}）估计约 {few['n'] * pool_p:.0f} 月。"
-         f"两家互异无据之月按最坏情形一半取错计 {led['存疑·两家互异无据'] / 2:.0f} 月，同误待核之月全计 {led['存疑·同误待核']} 月。", ""]
-    pt = exp["p"] + few["n"] * pool_p + led["存疑·两家互异无据"] / 2 + led["存疑·同误待核"]
-    hi = exp["hi"] + few["n"] * pool_hi + led["存疑·两家互异无据"] + led["存疑·同误待核"]
-    L += [f"合计估计错 **{pt:.0f}** 月，历日可信率点估计 **{pct(1 - pt / total)}**；各项取区间上界、互异全计错，可信率下界 **{pct(1 - hi / total)}**。", "",
-          "## 三、逐朝代", "", "| 时段 | 月数 | 检验等级构成 | 估计不合率（上界） | 95% 区间 |", "|---|---|---|---|---|"]
+         f"两家互异无据之月：互异而有证之 {hd_n} 月中主序列所取（推步）错者 {hd_k} 月，取错率 {pct(hd_p)}（{pct(hd_lo)}—{pct(hd_hi)}），计 {led['存疑·两家互异无据'] * hd_p:.0f} 月（上界 {led['存疑·两家互异无据'] * hd_hi:.0f}）；同误待核之月全计 {led['存疑·同误待核']} 月。", ""]
+    hi = exp["hi"] + few["n"] * pool_hi + led["存疑·两家互异无据"] * hd_hi + led["存疑·同误待核"]
+    # 合计：经验贝叶斯。诸历不合率之先验 Beta(a, b) 由已检验诸历之 k/n 按矩估计（均值 = 总不合率，离散度 = 历间方差扣除抽样方差），
+    # 各历后验 Beta(a+k, b+n−k)；点估计取后验均值，95% 区间按后验独立抽样（汉初实物定参取 0 至上界均匀，检验稀少之历取先验，
+    # 互异无据之月取 Beta(½+②, ½+①)），同误待核全计；种子固定，结果可复现。各项 Wilson 上界相加（诸历同时最坏）另列为最保守之界。
+    pt = led["存疑·同误待核"] + few["n"] * eb_a / (eb_a + eb_b) + led["存疑·两家互异无据"] * (hd_k + 0.5) / (hd_n + 1)
+    for li, m in wz.items():
+        sg = seg[li]
+        pt += m * (sg["hi"] / 2 if sg["tier"] == "fit" else post[li][0] / sum(post[li]))
+    rnd = random.Random(20261128)
+    draws = []
+    for _ in range(MC_N):
+        t = led["存疑·同误待核"]
+        for li, m in wz.items():
+            sg = seg[li]
+            t += m * (rnd.uniform(0, sg["hi"]) if sg["tier"] == "fit" else rnd.betavariate(*post[li]))
+        t += few["n"] * rnd.betavariate(eb_a, eb_b)
+        t += led["存疑·两家互异无据"] * rnd.betavariate(hd_k + 0.5, hd_n - hd_k + 0.5)
+        draws.append(t)
+    draws.sort()
+    q_lo, q_hi = draws[int(0.025 * MC_N)], draws[int(0.975 * MC_N)]
+    L += [f"诸历不合率先验（经验贝叶斯，矩估计）Beta({eb_a:.2f}, {eb_b:.1f})，均值 {pct(eb_a / (eb_a + eb_b))}。合计估计错 **{pt:.0f}** 月（后验均值），历日可信率点估计 **{pct(1 - pt / total)}**；按后验独立抽样（{MC_N} 次），错月 95% 区间 {q_lo:.0f}—{q_hi:.0f}，"
+          f"可信率 95% 区间 **{pct(1 - q_hi / total)}—{pct(1 - q_lo / total)}**。各项都取上界相加（诸历同时最坏）为最保守之界，可信率 {pct(1 - hi / total)}。", "",
+          "## 三、逐朝代", "", "| 时段 | 月数 | 检验等级构成 | 估计不合率（后验均值） | 95% 区间（各历分位之和，偏宽） |", "|---|---|---|---|---|"]
     for a, b_, n in ERAS:
         bs = [b for d, b in bins.items() if a <= d < b_]
         N = sum(b["n"] for b in bs)
@@ -256,12 +338,12 @@ def main():
         for lab, g, why in s["res"]:
             L.append(f"| {li} | {lab} | {g} | {why} |")
     L += ["", "## 六、限制", "",
-          "- 不合率是上界；同时也只覆盖有证之月。无证之月是否与有证之月同质，未经检验。",
+          "- 不合率偏高（所计之月仍可能是史书之误）；同时也只覆盖有证之月。无证之月是否与有证之月同质，未经检验。诸历视为独立，未计同一系统性偏差。",
           "- 汉简按「年 + 简文日期」归月，新莽建丑月名未逐条换算，个别月份可能归错；汉简证实之月未并入主序列逐月表。",
           "- 检验稀少之历借总不合率，是权宜之计；补证据后应改用本历之数。",
-          "- 两家互异无据之月按一半取错计，没有用推步与张表各自的命中率加权。", ""]
+          "- 两家互异无据之月取错率借互异而有证之月估计；有证之互异月多由墓志库按月检得，与无证之互异月是否同质未经检验。", ""]
     OUT_MD.write_text("\n".join(L), encoding="utf-8")
-    print(f"总 {total} 月；{dict(led)}；无证估计错 {exp['p']:.0f}（{exp['lo']:.0f}—{exp['hi']:.0f}）；合计 {pt:.0f}；可信率 {pct(1 - pt / total)}，下界 {pct(1 - hi / total)}")
+    print(f"总 {total} 月；{dict(led)}；无证估计错 {exp['p']:.0f}；合计 {pt:.0f}（95% {q_lo:.0f}—{q_hi:.0f}）；可信率 {pct(1 - pt / total)}（95% {pct(1 - q_hi / total)}—{pct(1 - q_lo / total)}；最保守 {pct(1 - hi / total)}）")
 
 
 if __name__ == "__main__":
