@@ -77,7 +77,7 @@ def tongwu_residual():
         # 推步（或当时实历）能差的只是朔日一二日：明书朔、当时文字差一二日者，纪日所需月界移动一二日者。
         # 差三日以上（含差约一月而非邻月之朔）是系月、系年、干支之讹，推步不能差这么多，不计。
         def shift_ok(r):
-            if r["证据类"] in ("明书朔", "当时文字") and re.fullmatch(r"[+-]?\d+", r["差日"]):
+            if r["证据类"] in ("明书朔", "当时文字", "实录书朔") and re.fullmatch(r"[+-]?\d+", r["差日"]):
                 return abs(int(r["差日"])) <= 2
             return r["证据类"] == "纪日" and r["细目"].startswith("距月界")
         small = [r for r in v if shift_ok(r)]
