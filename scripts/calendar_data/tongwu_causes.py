@@ -67,7 +67,8 @@ def lab(m: int, leap: bool) -> str:
 
 
 # 逐月表可由命令行另指（另一程序重跑 eval 改写共享产物时，用快照）：python tongwu_causes.py [逐月表路径]
-import hashlib  # noqa: E402
+import hashlib
+import math  # noqa: E402
 
 MONTHS_PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "data/calendar/main_series_reckoning_months.csv"
 MONTHS_SHA = hashlib.sha256(MONTHS_PATH.read_bytes()).hexdigest()
@@ -216,16 +217,86 @@ def collect_shilu():
 
 
 def far_from_bounds(y, d, a, cj):
-    """定朔时代（619 年起）所书与推步差一二日，而实际合朔即在推步朔日、时刻距子夜与进朔限皆远（4—13 时）：
-    诸历定朔与实际合朔相差不过一二时，进朔限在 16—20 时之间，官历不能落在他日，判史文讹误（据）。"""
+    """定朔时代（619 年起）所书与推步差一二日，而实际合朔即在推步朔日，所书之日官历不能作：
+    诸历定朔与实际合朔相差不过一二时，唐宋诸历只有进朔（限在 16—20 时之间）、无退朔。
+    书早一日须定朔早于子夜，合朔在 4 时以后即不能；书晚一日须进朔或定朔晚过子夜，合朔在 13 时以前即不能；差二日皆不能。
+    判史文讹误（据）。"""
     # 645—665 年戊寅历改行平朔（经朔），平朔与实际合朔可差半日以上，不用此判
     if y < 619 or 645 <= y <= 665 or d not in (-2, -1, 1, 2) or not cj:
         return None
     cd, ch = cj
-    if cd == a and 4 <= ch <= 13:
-        return ("史文讹误", f"定朔距子夜、进朔限皆远：实际合朔{gz(cd)} {ch:.1f}时，官历不能作他日",
-                f"实际合朔在推步朔日 {ch:.1f} 时（4—13 时之间），进朔、退朔皆不及", "据")
+    if cd != a:
+        return None
+    if d == -1 and ch >= 4:
+        why = f"书早一日须定朔早于子夜 {ch:.1f} 时"
+    elif d == 1 and ch <= 13:
+        why = f"书晚一日须进朔（限 16 时以上）或定朔晚 {24 - ch:.1f} 时"
+    elif abs(d) == 2:
+        why = "差二日，进朔亦只一日"
+    else:
+        return None
+    return ("史文讹误", f"定朔距界远：实际合朔{gz(cd)} {ch:.1f}时，官历不能作{gz(a + d)}",
+            f"实际合朔在推步朔日 {ch:.1f} 时；{why}", "据")
+
+
+# 平朔诸历之朔时（参数同 rust/core/src/calendar/push_calendar.rs：LiParams 与 ExactPingLi）
+PING_LI = {"四分历": (1662610.5 + 1e-3, 29 + 499 / 940), "景初历": (1811120.5 + 1e-4, 29 + 2419 / 4559),
+           "开皇历": (1934971.5 + 19841 / 36384 + 1e-6, 29 + 96529 / 181920)}
+PING_EXACT = {"太初历（三统历）": (2392, 81, 562120, 1539, -104, 143126, False), "元嘉历": (22207, 752, 111035, 304, 443, 5703, True),
+              "大明历（祖冲之）": (116321, 3939, 14423804, 39491, 463, 51939, False),
+              "大业历": (33783, 1144, 15573963, 42640, 608, 1427644, False),
+              "张胄玄历（开皇十七年术不传，以大业历代推）": (33783, 1144, 15573963, 42640, 608, 1427644, False)}
+
+
+def _exact_epoch(yue, ri, sn, sd, y0, ji0, ys):
+    """ExactPingLi::epoch_jdn 之移植：上元甲子日，y0 岁天正冬至距平均冬至不过 30 日。"""
+    d12 = 12 * ji0 * sn + (-2 * sn if ys else 0)
+    d = d12 // (12 * sd)
+    approx = 2451900 + (36_524_220 * (y0 - 1 - 2000)) // 100_000
+    lo = approx - d - 30
+    return next(e for e in range(lo, lo + 61) if (e + 49) % 60 == 0 and abs(e + d - approx) <= 30)
+
+
+def pingshuo_hour(li: str, a: int):
+    """平朔诸历推步朔日 a 之平朔时刻（时，0—24）；非平朔或未移植之历返回 None。"""
+    if li in PING_LI:
+        jde, lun = PING_LI[li]
+        i = round((a - jde) / lun)
+        for k in (i - 1, i, i + 1):
+            t = jde + k * lun + 0.5
+            if math.floor(t) == a:
+                return (t - a) * 24
+        return None
+    if li in PING_EXACT:
+        yue, ri, *_ = PING_EXACT[li]
+        e0 = _exact_epoch(*PING_EXACT[li])
+        k = ((a - e0) * ri) // yue
+        for kk in (k - 1, k, k + 1, k + 2):
+            if e0 + (kk * yue) // ri == a:
+                return (kk * yue % ri) / ri * 24
     return None
+
+
+def pingshuo_far(key, d, a):
+    """平朔之历所书与推步差一二日，而推步平朔时刻距所需之日界远（须移 4 时以上），且前后二年内有合推步之有证月（历元无误）：
+    平朔是历元加朔策的整数算，官历用同一术不能在一月独差一日，判史文讹误（据）。"""
+    if d not in (-2, -1, 1, 2):
+        return None
+    i = RECK_IDX.get(key)
+    if i is None:
+        return None
+    li = RECK_SEQ[i][5]
+    h = pingshuo_hour(li, a)
+    if h is None:
+        return None
+    need = 24 * d - h if d > 0 else h + 24 * (-d - 1)
+    if need < 4:
+        return None
+    near = [e for e in RECK_SEQ[max(0, i - 25):i + 26] if e[4] == "有证" and e[5] == li]
+    if not near:
+        return None
+    return ("史文讹误", f"平朔距日界远：推步{li}平朔{gz(a)} {h:.1f}时，作{gz(a + d)}须移 {need:.1f} 时，官历不能独差一日",
+            f"平朔整数算；前后二年内 {len(near)} 月有证合推步", "据")
 
 
 def analyze_shilu(e, key, regime_lon=None):
@@ -236,7 +307,7 @@ def analyze_shilu(e, key, regime_lon=None):
     cj = conjunction(a, regime_lon)
     if cj:
         e["conj_txt"] = f"{gz(cj[0])} {cj[1]:.1f}时（{cj[0] - a:+d}）"
-    fb = far_from_bounds(key[0], d, a, cj)
+    fb = far_from_bounds(key[0], d, a, cj) or pingshuo_far(key, d, a)
     if fb:
         return [fb]
     if 3 <= d <= 29:
@@ -251,7 +322,7 @@ def analyze_wenzi(e, key, sup, regime_lon=None):
     a, _, _ = reck_span(*key)
     e["diff"] = wrap(gzi(e["obs"]) - gzi(gz(a)))
     cj = conjunction(a, regime_lon)
-    fb = far_from_bounds(key[0], e["diff"], a, cj)
+    fb = far_from_bounds(key[0], e["diff"], a, cj) or pingshuo_far(key, e["diff"], a)
     if fb:
         return [fb]
     if any(s["kind"] == "当时文字" for s in sup):
@@ -585,6 +656,10 @@ def analyze_shuo(e, key, regime_lon):
             cands.append(("记日习惯", "进朔：合朔在推步朔日之晚，史书记次日", f"实际合朔{gz(cd)} {ch:.1f}时", "疑"))
         if y >= 619 and d == -1 and cd == a and ch <= 3:
             cands.append(("记日习惯", "退朔/不进：合朔近子夜，史书记前一日", f"实际合朔{gz(cd)} {ch:.1f}时", "疑"))
+    # 平朔距日界远；日食之条另有「食日书朔」之解（书于实际合朔之日），不用此判
+    pf = pingshuo_far(key, d, a) if e["eclipse"] != "是" else None
+    if pf:
+        cands.append(pf)
     if 1 <= d <= 29 and not any("「朔」字衍" in c[1] for c in cands):
         cands.append(("史文讹误", f"「朔」字衍或其上脱事：所书为该月第 {d + 1} 日", "所书干支在两家该月内", "疑（弱）" if d <= 2 else "疑"))
     if d in (-1, -2) and not any(c[0] in ("实际合朔",) for c in cands):
@@ -820,6 +895,9 @@ def analyze_jiri(e, key, regime_lon):
             xj = frozenset((oc[1], oc[2])) in XJ
             cands.append(("史文讹误", f"日干支一字之异（{oc[0]}「{oc[2]}」/应作「{oc[1]}」{'，形近' if xj else ''}）", f"两家第 {e['nth']} 日为{exp}", "疑" if xj else "疑（非形近）"))
         if 1 <= abs(sh) <= 2:
+            fb = far_from_bounds(y, sh, a, conjunction(a, regime_lon))
+            if fb:
+                cands.append(fb)
             cands.append(("记日习惯", f"日序差 {sh:+d} 日（朔日不同或日序起算不同）", e["need"], "疑"))
         elif abs(sh) >= 3:
             cands.append(("史文讹误", "日序或干支讹", e["need"], "疑"))
@@ -844,6 +922,11 @@ def analyze_jiri(e, key, regime_lon):
         s = after if go_after else before
         nb = neighbor_months(key)
         if s <= 2:
+            # 定朔时代：所需移动之月界（下月朔或本月朔）实际合朔距界远，官历不能移
+            base = nxt if go_after else a
+            fb = far_from_bounds(y, after if go_after else -before, base, conjunction(base, regime_lon))
+            if fb:
+                cands.append((fb[0], "纪日所需月界不能移：" + fb[1], fb[2], fb[3]))
             cands.append(("记日习惯", f"距月界 {s} 日：朔日或月大小与两家不同", e["need"], "疑"))
         elif e["order"].startswith("行序夹"):
             cands.append(("史文讹误", "日干支讹：行序夹在同月月内诸条之间（非系月之误）", e["need"] + "；" + e["order"], "疑"))
@@ -1112,10 +1195,10 @@ def write_md(rows, months, mism):
     L.append("| 纪日抽取误 | 纪日表（`本纪纪日/*_benji.csv`，`zhi_star_records.py` 机器抽取）所系之月与原文不合：在维基文库缓存原文（`scripts/sky_culture/_cache/`）中找到该条，"
              "去掉校勘记与注文后，其前正文最近的月首不是纪日表所系之月（多因文中日期如「十月二十五日」被当作月首，或录文月首干支讹而未被认作月首）；"
              "或纪日表年号年数超出年号表（如「端拱三年」「義寧七年」）；或原文其前年首与纪日表年数不同而改年后该日正在同名月内 | 前二者「据」，末者「疑」 |")
-    L.append("| 史文讹误 | 点校本校勘记（维基文库录文 `<ref>`，该条前 600 字至后 300 字内提到所书干支者）；已考讹误（`benji_shuo_errata.csv`）；「其他」类判语（`benji_qita_kaozheng_notes.csv`：一字误、朔衍、月名误）；同书相邻朔距不可能（同一部书所书前后一二月之朔合张表，与此条相距不是可能的月长——一月 29—30 日、两月 58—60 日——则此条与本书自相矛盾；只用月长之限，不依赖推步对错）；定朔距界皆远（619 年起、645—665 年行平朔除外，所书与推步差一二日，而实际合朔即在推步朔日 4—13 时，距子夜与进朔限 16—20 时皆远：诸历定朔与实际合朔相差不过一二时，官历不能落在他日）；"
+    L.append("| 史文讹误 | 点校本校勘记（维基文库录文 `<ref>`，该条前 600 字至后 300 字内提到所书干支者）；已考讹误（`benji_shuo_errata.csv`）；「其他」类判语（`benji_qita_kaozheng_notes.csv`：一字误、朔衍、月名误）；同书相邻朔距不可能（同一部书所书前后一二月之朔合张表，与此条相距不是可能的月长——一月 29—30 日、两月 58—60 日——则此条与本书自相矛盾；只用月长之限，不依赖推步对错）；定朔距界远（619 年起、645—665 年行平朔除外，所书与推步差一二日，而实际合朔即在推步朔日：诸历定朔与实际合朔相差不过一二时，只有进朔（限 16—20 时）、无退朔；书早一日而合朔在 4 时以后、书晚一日而合朔在 13 时以前、差二日者，官历皆不能作所书之日；纪日所需月界移一二日者，按所移之月界（下月朔或本月朔）同判）；平朔距日界远（平朔诸历所书与推步差一二日，而推步平朔时刻距所需之日界须移 4 时以上，且前后二年内有合推步之有证月：平朔是历元加朔策的整数算，历元无误则一月不能独差一日；日食之条另有食日书朔之解，不用）；"
              "所书即邻月之朔（月名讹、脱「閏」字）；干支只差一字（天干或地支；形近者注明）；所书为月内某日（「朔」字衍）；"
              "纪日落在邻月三日以上——按纪日表行序定在下月（月内诸条之后）还是上月（之前），同月成串者注「疑脱下月月名」或「疑月名错位」；"
-             "行序夹在月内诸条之间者判日干支讹 | 前五者（校勘记、已考讹误、判语、同书相邻朔距、定朔距界皆远）为「据」，余为「疑」；「疑（弱）」= 所书为两家朔后一二日而判「朔」字衍，另有进朔等解 |")
+             "行序夹在月内诸条之间者判日干支讹 | 前六者（校勘记、已考讹误、判语、同书相邻朔距、定朔距界远、平朔距日界远）为「据」，余为「疑」；「疑（弱）」= 所书为两家朔后一二日而判「朔」字衍，另有进朔等解 |")
     L.append("| 记日习惯 | 平朔时代日食书于合朔之日（食日书朔）；定朔时代所书为推步朔次日而合朔在日晚（进朔）；所书早一二日（以晦为朔/先天）；"
              "纪日距月界一二日（朔日或月大小不同） | 食日书朔合实际合朔者「据」，余「疑」 |")
     L.append("| 行用之历不同 | 北朝政权之条（《北史》）以中原之历衡之；改历之年（行用首末年）；术不传、代推之段 | 北朝之条「据」，余「疑」 |")
