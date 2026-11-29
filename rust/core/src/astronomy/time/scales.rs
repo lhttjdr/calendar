@@ -588,3 +588,70 @@ mod delta_t_pairing_tests {
         assert!((dt - 69.184).abs() < 0.01, "2020：{dt}");
     }
 }
+
+#[cfg(test)]
+mod tests_scales_direct {
+    use super::*;
+    use crate::math::real::{real, RealOps};
+
+    /// 闰秒表：1972 年以前 0，2000-01-01 为 32 s，2020 年 37 s；按 TAI 迭代查表与按 UTC 查表一致。
+    #[test]
+    fn leap_second_table_lookups() {
+        assert_eq!(jd_to_mjd(real(2400000.5)).as_f64(), 0.0);
+        assert!(((tt_tai_offset_days() * SECONDS_PER_DAY).as_f64() - 32.184).abs() < 1e-9);
+        assert_eq!(tai_minus_utc_at_utc_jd(real(2440587.5)), 0, "1970");
+        assert_eq!(tai_minus_utc_at_utc_jd(real(2451544.5)), 32, "2000");
+        assert_eq!(tai_minus_utc_at_utc_jd(real(2458849.5)), 37, "2020");
+        let tai = utc_to_tai_jd(real(2451544.5));
+        assert_eq!(leap_seconds_at_tai(tai), 32);
+    }
+
+    /// UTC ↔ TAI 往返：1972 年后按闰秒表精确，1972 年前经 ΔT 以 UT1 近似（往返仍闭合）。
+    #[test]
+    fn utc_tai_roundtrip_both_eras() {
+        for jd in [2451544.75, 2458849.5, 2430000.5, 2000000.5] {
+            let back = tai_to_utc_jd(utc_to_tai_jd(real(jd)));
+            assert!((back.as_f64() - jd).abs() * 86400.0 < 1e-3, "{jd}: {}", back.as_f64());
+        }
+    }
+
+    /// Espenak–Meeus 2006：各段在段首（多项式自变量为零处）取原式常数项。
+    #[test]
+    fn espenak_meeus_segment_constants() {
+        let at = |y: f64| espenak_meeus_2006(J2000 + real((y - 2000.0) * 365.25)).seconds().as_f64();
+        for (y, want) in [
+            (1600.001, 120.0),
+            (1700.0, 8.83),
+            (1800.0, 13.72),
+            (1860.0, 7.62),
+            (1900.0, -2.79),
+            (1920.0, 21.20),
+            (1950.0, 29.07),
+            (1975.0, 45.45),
+            (2000.0, 63.86),
+            (1000.0, 1574.2),
+            (0.0, 10583.6),
+        ] {
+            assert!((at(y) - want).abs() < 0.05, "{y}: {} ≠ {want}", at(y));
+        }
+        assert!((at(2050.0) - 93.001).abs() < 0.05, "2050: {}", at(2050.0));
+        assert!((at(2100.0) - 202.74).abs() < 0.05, "2100: {}", at(2100.0));
+        assert!((at(2200.0) - 442.08).abs() < 0.05, "2200: {}", at(2200.0));
+        assert!((at(-600.0) - 18720.48).abs() < 0.1, "−600: {}", at(-600.0));
+    }
+
+    /// 历元互转、J2000 之儒略千年、十进制年；UT1→TT 与 ΔT 自洽；Stephenson–Morrison 2000 年约 69 s。
+    #[test]
+    fn epoch_millennia_and_ut1() {
+        let ep: crate::quantity::epoch::Epoch = j2000_tt().into();
+        let tp: TimePoint = ep.into();
+        assert!((tp.to_scale(TimeScale::TT).jd - J2000).as_f64().abs() < 1e-12);
+        assert!(time_point_to_t_julian_millennia(j2000_tt()).0.as_f64().abs() < 1e-9);
+        assert!((jd_to_decimal_year(J2000).as_f64() - 2000.0).abs() < 1e-12);
+        let ut1 = real(2451544.5);
+        let tt = ut1_to_tt_jd(ut1);
+        assert!(((tt - ut1) * SECONDS_PER_DAY - delta_t(tt).seconds()).as_f64().abs() < 1e-3, "儒略日 f64 分辨率约 4e-5 s");
+        let sm = stephenson_morrison_delta_t_from_jd(J2000).seconds().as_f64();
+        assert!((60.0..80.0).contains(&sm), "{sm}");
+    }
+}

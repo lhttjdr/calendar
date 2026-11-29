@@ -713,4 +713,67 @@ mod tests {
             diff.as_f64() * 180.0 / core::f64::consts::PI * 3600.0
         );
     }
+
+    /// 太阳视黄经速度：解析与数值差分相合，约 0.9856°/日（近日点前后 0.95—1.02°/日）；月球约 11—15°/日，解析与数值相合。
+    #[test]
+    fn apparent_longitude_velocities_analytic_vs_numerical() {
+        use crate::astronomy::ephemeris::{load_all, load_earth_vsop87_from_repo, Elpmpp02Correction};
+        use crate::astronomy::time::{TimePoint, TimeScale};
+        let vsop = load_earth_vsop87_from_repo().unwrap();
+        let elp = load_all(&crate::repo::default_loader(), crate::repo::paths::ELPMPP02, Elpmpp02Correction::DEFAULT).unwrap();
+        let deg = 180.0 / core::f64::consts::PI;
+        let num = ApparentPipelineOptions::default();
+        let ana = ApparentPipelineOptions { use_analytic_velocity: true, ..ApparentPipelineOptions::default() };
+        for jd in [2451545.0, 2460000.25, 2300000.5] {
+            let t = TimePoint::new(TimeScale::TT, real(jd));
+            let (sn, sa) = (
+                sun_apparent_ecliptic_longitude_velocity(&vsop, t, &num).as_f64() * deg,
+                sun_apparent_ecliptic_longitude_velocity(&vsop, t, &ana).as_f64() * deg,
+            );
+            assert!((0.94..1.03).contains(&sn), "{jd} 太阳 {sn}°/日");
+            assert!((sn - sa).abs() < 1e-4, "{jd} 太阳 数值 {sn} 解析 {sa}");
+            let (mn, ma) = (
+                moon_apparent_ecliptic_longitude_velocity(&elp, &vsop, t, &num).as_f64() * deg,
+                moon_apparent_ecliptic_longitude_velocity(&elp, &vsop, t, &ana).as_f64() * deg,
+            );
+            assert!((11.0..15.5).contains(&mn), "{jd} 月 {mn}°/日");
+            assert!((mn - ma).abs() < 2e-3, "{jd} 月 数值 {mn} 解析 {ma}");
+        }
+    }
+
+    /// 管线选项：P03 与 Vondrák 2011 岁差、月球光行时（约 0.7″）、显式光行差，各自给出相差甚小的视黄经；
+    /// 岁差模型解析与章动矩阵正交。
+    #[test]
+    fn apparent_longitude_pipeline_options() {
+        use crate::astronomy::ephemeris::{load_all, load_earth_vsop87_from_repo, Elpmpp02Correction};
+        use crate::astronomy::time::{TimePoint, TimeScale};
+        let vsop = load_earth_vsop87_from_repo().unwrap();
+        let elp = load_all(&crate::repo::default_loader(), crate::repo::paths::ELPMPP02, Elpmpp02Correction::DEFAULT).unwrap();
+        let t = TimePoint::new(TimeScale::TT, real(2460000.25));
+        let arcsec = |a: PlaneAngle, b: PlaneAngle| (a.rad() - b.rad()).wrap_to_signed_pi().as_f64() * 206264.806;
+        let def = ApparentPipelineOptions::default();
+        let p03 = ApparentPipelineOptions { use_p03_precession: true, ..def.clone() };
+        assert_eq!(def.effective_precession_model(), PrecessionModel::Vondrak2011);
+        assert_eq!(p03.effective_precession_model(), PrecessionModel::P03);
+        assert_eq!(ApparentPipelineOptions::pipeline_explicit_aberration_for_tdb_test().effective_precession_model(), PrecessionModel::P03);
+        let s0 = sun_apparent_ecliptic_longitude_with_options(&vsop, t, &def);
+        let s1 = sun_apparent_ecliptic_longitude_with_options(&vsop, t, &p03);
+        assert!(arcsec(s0, s1).abs() < 0.1, "岁差两模型 {}″", arcsec(s0, s1));
+        let m0 = moon_apparent_ecliptic_longitude(&elp, t);
+        let m1 = moon_apparent_ecliptic_longitude_with_options(&elp, t, &ApparentPipelineOptions::pipeline_default());
+        let lt = arcsec(m0, m1).abs();
+        assert!((0.2..1.5).contains(&lt), "月球光行时 {lt}″");
+        let (lam, diag) = sun_apparent_ecliptic_longitude_diagnostic(&vsop, t);
+        assert_eq!(lam.rad().as_f64(), s0.rad().as_f64());
+        assert!(arcsec(diag.lambda, s0).abs() < 1e-6);
+        let n = nutation_matrix_mean_to_true(real(0.23));
+        let nt = nutation_matrix_transposed(real(0.23));
+        for i in 0..3 {
+            for j in 0..3 {
+                assert!((n[i][j] - nt[j][i]).as_f64().abs() < 1e-15);
+                let dot: f64 = (0..3).map(|k| (n[i][k] * n[j][k]).as_f64()).sum();
+                assert!((dot - if i == j { 1.0 } else { 0.0 }).abs() < 1e-12, "章动矩阵正交");
+            }
+        }
+    }
 }

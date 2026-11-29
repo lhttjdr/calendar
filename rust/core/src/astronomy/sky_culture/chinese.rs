@@ -620,4 +620,61 @@ mod tests {
         assert!((med - 1.69).abs() < 0.3, "{med}");
         assert!((d[9] - 88.0).abs() < 0.5 && (d[5] + 51.0).abs() < 0.5, "{} {}", d[9], d[5]);
     }
+
+    /// 宿度框架的纯几何：等分周天之框架宿度和为周天；入宿、去极度；黄经换算（黄赤交角 0 时不变、黄道上之点往返）；改正后回绕。
+    #[test]
+    fn mansion_frame_geometry() {
+        let tau = 2.0 * core::f64::consts::PI;
+        let f = MansionFrame {
+            ra: core::array::from_fn(|i| real(i as f64 * tau / 28.0)),
+            dec: core::array::from_fn(|i| real(0.1 * (i as f64 - 14.0) / 14.0)),
+        };
+        let w = f.widths(real(365.25));
+        assert!((w.iter().map(|x| x.as_f64()).sum::<f64>() - 365.25).abs() < 1e-9);
+        let loc = f.locate(real(2.5 * tau / 28.0), real(0.0), real(365.25));
+        assert_eq!(loc.mansion, 2);
+        assert!((loc.ru_xiu_du.as_f64() - 365.25 / 56.0).abs() < 1e-9);
+        assert!((loc.qu_ji_du.as_f64() - 365.25 / 4.0).abs() < 1e-9);
+        assert!(qu_ji_du(real(core::f64::consts::FRAC_PI_2), real(360.0)).as_f64().abs() < 1e-12);
+        let same = f.to_ecliptic(real(0.0));
+        for i in 0..28 {
+            assert!((same.ra[i] - f.ra[i]).wrap_to_signed_pi().as_f64().abs() < 1e-12);
+        }
+        // 黄道上黄经 λ 之点：赤经、赤纬由 λ 与 ε 求出，再换回黄经
+        let eps = 23.44f64.to_radians();
+        for lam in [0.3f64, 1.9, 3.5, 5.6] {
+            let (ra, dec) = ((lam.sin() * eps.cos()).atan2(lam.cos()), (lam.sin() * eps.sin()).asin());
+            assert!((ecliptic_longitude(real(ra), real(dec), real(eps)).as_f64() - lam).abs() < 1e-12, "{lam}");
+        }
+        let shifted = f.with_offsets(&[real(-0.01); 28]);
+        assert!((shifted.ra[0].as_f64() - (tau - 0.01)).abs() < 1e-12, "回绕到 [0, 2π)");
+        assert_eq!(shifted.dec[3].as_f64(), f.dec[3].as_f64());
+    }
+
+    /// 冬至太阳去极度约 115 古度（赤纬 −23.4°，周天 365.25）；入宿度不超过所在宿之宿度。
+    #[test]
+    fn sun_mansion_location_at_winter_solstice() {
+        let _ = try_init_full_nutation_from_repo();
+        let earth = load_earth_vsop87_corrected_from_repo(PatchTarget::DEFAULT).unwrap();
+        let eph = Vsop87Planets { earth: &earth, planets: vec![] };
+        let cat = load_hipparcos_bright_from_repo().unwrap();
+        let sys = load_lunar_mansion_systems_from_repo().unwrap().into_iter().find(|s| s.id == "qing").unwrap();
+        let t = TimePoint::new(TimeScale::TT, real(2451900.0)); // 2000-12-21 冬至前后
+        let opt = ApparentPipelineOptions::default();
+        let f = MansionFrame::new(&eph, &cat, &sys, t, &opt).unwrap();
+        let loc = body_mansion_location(&eph, crate::astronomy::pipeline::Body::Sun, &f, t, real(365.25), &opt);
+        assert!((loc.qu_ji_du.as_f64() - 115.2).abs() < 0.5, "去极 {}", loc.qu_ji_du.as_f64());
+        assert!(loc.ru_xiu_du < f.widths(real(365.25))[loc.mansion], "入{}宿 {}", MANSIONS[loc.mansion], loc.ru_xiu_du.as_f64());
+        assert!(["箕", "尾"].contains(&MANSIONS[loc.mansion]), "今冬至日在箕：{}", MANSIONS[loc.mansion]);
+    }
+
+    /// 崇祯距星表解析之错：缺表头、宿名不符、不全。
+    #[test]
+    fn chongzhen_table_parse_errors() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(parse_chongzhen_lodge_table(&l(&["# 注"])).is_err());
+        assert!(parse_chongzhen_lodge_table(&l(&["index,mansion,lon_deg", "1,角,0"])).is_err(), "缺列");
+        assert!(parse_chongzhen_lodge_table(&l(&["index,mansion,lon_deg,lon_min", "1,亢,200,0"])).is_err(), "宿名不符");
+        assert!(parse_chongzhen_lodge_table(&l(&["index,mansion,lon_deg,lon_min", "1,角,200,0"])).is_err(), "不全");
+    }
 }
