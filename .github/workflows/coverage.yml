@@ -89,11 +89,12 @@ jobs:
           echo "DE406_BSP=$GITHUB_WORKSPACE/vendor/jpl/de406/de406.bsp" >> $GITHUB_ENV
 
       # 仅对 lunar-core 跑覆盖率；wasm-lib / wasm-lib-f64 依赖 cfg(target_arch = "wasm32") 的 repo::set_loader/get_loader，在 host 上不编译
+      # 只计产品代码：tests_*.rs 是 #[cfg(test)] 的纯测试文件（多为 #[ignore] 的逐条长检验，由 scripts/dev/phenomena_checks.sh 跑），不计入分母
       - name: Generate coverage (lcov + HTML)
         working-directory: rust
         run: |
-          cargo llvm-cov --all-features -p lunar-core --lcov --output-path lcov.info
-          cargo llvm-cov report -p lunar-core --html --output-dir target/llvm-cov/html
+          cargo llvm-cov --all-features -p lunar-core --ignore-filename-regex 'tests_[A-Za-z0-9_]+\.rs$' --lcov --output-path lcov.info
+          cargo llvm-cov report -p lunar-core --ignore-filename-regex 'tests_[A-Za-z0-9_]+\.rs$' --html --output-dir target/llvm-cov/html
 
       - name: Upload lcov to Codecov (optional)
         uses: codecov/codecov-action@v4

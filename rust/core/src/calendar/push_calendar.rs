@@ -510,10 +510,11 @@ pub fn gregorian_to_lunar_push(
         }
         let (_m1, leap_month, month_starts_jd) = year_new_moons(params, n);
         for (k, &start_jd) in month_starts_jd.iter().enumerate() {
+            // 岁末之月止于次岁正月朔（月长 29 或 30，不能一律作 30 日）
             let end_jd = if k + 1 < month_starts_jd.len() {
                 month_starts_jd[k + 1]
             } else {
-                start_jd + 30.0
+                year_new_moons(params, n + 1).2[0]
             };
             if jd_floor >= start_jd && jd_floor < end_jd {
                 let day = (jd_floor - start_jd + 1.0) as i32;
@@ -973,5 +974,94 @@ mod tests {
         let (y, mo, _d) = super::gregorian::Gregorian::from_julian_day(crate::math::real::real(m1));
         assert_eq!(y, 221);
         assert!(mo == 1 || mo == 2, "四分历正月朔应落在儒略历 1-2 月，实际 month={}", mo);
+    }
+
+    /// gregorian_to_lunar_push 与 year_months 同一月表：景初历 400—402、四分历 230—231 逐日（每月 1—28 日）比对，含闰月前后；
+    /// 有效年外返回 None。
+    #[test]
+    fn gregorian_to_lunar_push_agrees_with_year_months() {
+        for (p, y0, y1) in [(jingchu_params(), 400, 402), (sifen_params(), 230, 231)] {
+            let mut months: Vec<(i64, u8, bool, i32)> = Vec::new();
+            for n in y0 - 1..=y1 + 1 {
+                months.extend(year_months(&p, n).into_iter().map(|(j, m, l)| (j, m, l, n)));
+            }
+            let mut leap_days = 0;
+            for g in y0..=y1 {
+                for m in 1..=12 {
+                    for d in 1..=28 {
+                        let jdn = gregorian::gregorian_to_jdn(g, m, d);
+                        let k = months.iter().rposition(|e| e.0 <= jdn).unwrap();
+                        let want = (months[k].3, months[k].1, months[k].2, (jdn - months[k].0 + 1) as u8);
+                        let got = gregorian_to_lunar_push(g, m, d, &p, y0 - 1, y1 + 1).unwrap();
+                        assert_eq!(got, want, "{g}-{m}-{d}");
+                        leap_days += got.2 as i32;
+                    }
+                }
+            }
+            assert!(leap_days > 0, "所选年段须含闰月");
+        }
+        assert_eq!(gregorian_to_lunar_push(400, 6, 1, &jingchu_params(), 500, 600), None);
+    }
+
+    /// 诸政权推步：各取首、中、末三年，月数 12 或 13、月长 29 或 30 日（术不传之段可空）；公历日换算落在各历月内。
+    #[test]
+    fn regime_calendars_year_shapes() {
+        for (region, y0, y1, _) in regime_calendars() {
+            for y in [y0, (y0 + y1) / 2, y1] {
+                let (name, ms) = regime_year_months(region, y).unwrap_or_else(|| panic!("{region} {y}"));
+                if ms.is_empty() {
+                    assert!(name == "术不传" || name.contains("高昌"), "{region} {y} {name} 无月");
+                    continue;
+                }
+                assert!(ms.len() == 12 || ms.len() == 13, "{region} {y} {name} 月数 {}", ms.len());
+                assert!(ms.windows(2).all(|w| (29..=30).contains(&(w[1].0 - w[0].0))), "{region} {y} {name} 月长");
+                assert!(ms.iter().filter(|m| m.2).count() <= 1, "{region} {y} 闰月至多一个");
+            }
+        }
+        assert!(regime_year_months("不存在之国", 1000).is_none());
+        let at = gregorian_to_all_regimes_lunar(1150, 6, 1);
+        for want in ["西夏", "金"] {
+            let e = at.iter().find(|e| e.region == want).unwrap_or_else(|| panic!("1150 年无 {want}"));
+            assert!((1..=30).contains(&e.day) && (1..=12).contains(&e.month), "{want} {e:?}");
+        }
+        assert!(at.iter().all(|e| e.region != "辽"), "辽 1125 年亡");
+    }
+
+    /// 主序列推步路由：各历各取一年，推得 12 或 13 月；未实现之历返回 None。
+    #[test]
+    fn reckon_lifa_year_routes() {
+        for (name, y) in [
+            ("太初历（三统历）", 0),
+            ("太初历（太初元年，五月改历）", -103),
+            ("四分历", 100),
+            ("景初历", 300),
+            ("元嘉历", 450),
+            ("大明历（祖冲之）", 520),
+            ("开皇历", 592),
+            ("张胄玄历（开皇十七年术不传，以大业历代推）", 600),
+            ("大业历", 610),
+            ("戊寅元历（武德术不传，以贞观所较戊寅元历代推）", 620),
+            ("钦天历（日躔月离表不存，以应天定朔代推）", 960),
+            ("应天历", 970),
+            ("乾元历", 990),
+            ("仪天历", 1010),
+            ("奉元历（术不传，李锐补修气朔、借观天日月改正）", 1080),
+            ("占天历（术不传，以纪元历代推）", 1104),
+            ("历术失载（以纪元历代推）", 1130),
+            ("会天历（术不传，以开禧历代推）", 1260),
+            ("淳祐历（术不传，以开禧历代推）", 1252),
+            ("本天历（术不传，以成天历代推）", 1278),
+            ("重修大明历", 1280),
+            ("时宪历", 1650),
+            ("大统历（康熙复用）", 1667),
+            ("时宪历（历象考成）", 1730),
+            ("时宪历（历象考成后编）", 1800),
+            ("中华民国历书（沿用历象考成后编）", 1912),
+            ("颛顼历（秦汉初）", -150),
+        ] {
+            let ms = reckon_lifa_year(name, y).unwrap_or_else(|| panic!("{name} {y}"));
+            assert!(ms.len() == 12 || ms.len() == 13, "{name} {y} 月数 {}", ms.len());
+        }
+        assert!(reckon_lifa_year("无此历", 1000).is_none());
     }
 }

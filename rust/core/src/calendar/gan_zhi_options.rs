@@ -382,4 +382,79 @@ mod tests {
         assert_eq!(JIE_TERM_INDICES.len(), 12);
         assert_eq!(LI_CHUN_TERM_INDEX, 21);
     }
+
+    /// 节气派：2024 年立春前一日仍是癸卯年乙丑月，后一日为甲辰年丙寅月；岁末大雪后为甲辰年丙子月。
+    #[test]
+    fn ganzhi_from_jd_solar_lichun_2024() {
+        use crate::astronomy::aspects::solar_term_jds_for_year_cached;
+        use crate::astronomy::ephemeris::load_earth_vsop87_from_repo;
+        let vsop = load_earth_vsop87_from_repo().unwrap();
+        let opt = preset_jieqi_ganzhi();
+        let lichun = solar_term_jds_for_year_cached(&vsop, 2024)[LI_CHUN_TERM_INDEX];
+        let name = |i: u8| gan_zhi_index_to_name(i);
+        let (y, m, d) = ganzhi_from_jd_solar(&vsop, lichun - real(1.0), &opt);
+        assert_eq!((name(y), name(m)), ("癸卯", "乙丑"));
+        assert_eq!(d, jd_to_gan_zhi_index_with_options(lichun - real(1.0), DayBoundary::Hour0));
+        let (y, m, _) = ganzhi_from_jd_solar(&vsop, lichun + real(1.0), &opt);
+        assert_eq!((name(y), name(m)), ("甲辰", "丙寅"));
+        let dec25 = real(Gregorian::to_julian_day(2024, 12, 25));
+        let (y, m, _) = ganzhi_from_jd_solar(&vsop, dec25, &opt);
+        assert_eq!((name(y), name(m)), ("甲辰", "丙子"));
+    }
+
+    /// 平气与定气换月不同：1600 年定气清明后一日已入辰月，平气清明晚约两日，仍在卯月。
+    #[test]
+    fn ganzhi_from_jd_solar_pingqi_month_lags() {
+        use crate::astronomy::aspects::solar_term_jds_for_year_cached;
+        use crate::astronomy::ephemeris::load_earth_vsop87_from_repo;
+        let vsop = load_earth_vsop87_from_repo().unwrap();
+        let qingming = solar_term_jds_for_year_cached(&vsop, 1600)[1];
+        let jd = qingming + real(1.0);
+        let dq = ganzhi_from_jd_solar(&vsop, jd, &preset_jieqi_ganzhi());
+        let pq_opt = GanzhiOptions { solar_term_mode: SolarTermMode::Pingqi, ..preset_jieqi_ganzhi() };
+        let pq = ganzhi_from_jd_solar(&vsop, jd, &pq_opt);
+        assert_eq!(dq.0, pq.0, "年同");
+        assert_eq!(dq.1 % 12, 4, "定气：辰月");
+        assert_eq!((dq.1 + 59) % 60, pq.1, "平气晚一月");
+    }
+
+    /// 闰月月序：随前月、月中切分、整月作下月；非闰月不受选项影响。
+    #[test]
+    fn lunar_month_to_ord_leap_handlings() {
+        use LeapMonthHandling::*;
+        for h in [Ignore, InheritPrevious, SplitMidway, ShiftToNext] {
+            assert_eq!(lunar_month_to_ord(1, false, 20, h), 0, "正月寅");
+            assert_eq!(lunar_month_to_ord(12, false, 1, h), 11, "十二月丑");
+        }
+        assert_eq!(lunar_month_to_ord(9, true, 20, InheritPrevious), 8);
+        assert_eq!(lunar_month_to_ord(9, true, 20, Ignore), 8);
+        assert_eq!(lunar_month_to_ord(9, true, 15, SplitMidway), 8);
+        assert_eq!(lunar_month_to_ord(9, true, 16, SplitMidway), 9);
+        assert_eq!(lunar_month_to_ord(9, true, 1, ShiftToNext), 9);
+        assert_eq!(lunar_month_to_ord(12, true, 1, ShiftToNext), 0, "闰十二月作下岁正月寅");
+    }
+
+    /// 农历派：2014 年（甲午）闰九月，按四种闰月处理取月干支；岁外之日返回 None。
+    #[test]
+    fn ganzhi_from_jd_lunar_leap_2014() {
+        use crate::calendar::historical::year_data_from_months;
+        use crate::calendar::jindai;
+        let (prev, curr) = (jindai::year_months(2013).unwrap(), jindai::year_months(2014).unwrap());
+        let yd = year_data_from_months(2014, &prev, &curr);
+        let leap = curr.iter().find(|m| m.2).copied().unwrap();
+        assert_eq!(leap.1, 9, "2014 闰九月");
+        let day = |n: i64| real((leap.0 + n - 1) as f64);
+        let name = |i: u8| gan_zhi_index_to_name(i);
+        let mk = |h| GanzhiOptions { leap_month_handling: h, ..preset_lunar_month_ganzhi() };
+        let (y, m, _) = ganzhi_from_jd_lunar(day(5), &yd, &mk(LeapMonthHandling::InheritPrevious)).unwrap();
+        assert_eq!((name(y), name(m)), ("甲午", "甲戌"));
+        let (_, m, _) = ganzhi_from_jd_lunar(day(5), &yd, &mk(LeapMonthHandling::ShiftToNext)).unwrap();
+        assert_eq!(name(m), "乙亥");
+        let (_, m5, _) = ganzhi_from_jd_lunar(day(5), &yd, &mk(LeapMonthHandling::SplitMidway)).unwrap();
+        let (_, m20, d20) = ganzhi_from_jd_lunar(day(20), &yd, &mk(LeapMonthHandling::SplitMidway)).unwrap();
+        assert_eq!((name(m5), name(m20)), ("甲戌", "乙亥"));
+        assert_eq!(d20, jd_to_gan_zhi_index_with_options(day(20), DayBoundary::Hour0));
+        // 正月朔前一年（2012 年）之日不在本岁
+        assert!(ganzhi_from_jd_lunar(real((curr[0].0 - 400) as f64), &yd, &preset_lunar_month_ganzhi()).is_none());
+    }
 }

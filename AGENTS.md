@@ -55,7 +55,7 @@ scripts/dev/phenomena_checks.sh
 scripts/dev/phenomena_checks.sh compare   # 两种构建各跑一组校验并逐格比对，不改仓库文件
 
 # 覆盖率（同 CI，见 .github/workflows/coverage.yml）
-cd rust && cargo llvm-cov --all-features -p lunar-core --lcov --output-path lcov.info
+cd rust && cargo llvm-cov --all-features -p lunar-core --ignore-filename-regex 'tests_[A-Za-z0-9_]+\.rs$' --lcov --output-path lcov.info   # tests_*.rs 纯测试文件不计
 
 # Web
 cd web && npm install && npm run dev
