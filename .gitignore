@@ -89,3 +89,6 @@ web/public/data/precomputed/
 
 # Playwright MCP 快照目录
 .playwright-mcp/
+
+# 本地密钥
+.env
