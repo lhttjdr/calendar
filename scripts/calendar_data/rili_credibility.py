@@ -15,7 +15,8 @@
      或纪日所需月界移动一二日者，计为推步可能不合（成因不论改历之年、代推还是无从判断；差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计）。
      ②（证据证推步误）之月亦计。
    - 汉简（B 级）：同误之月中判「合前后月（月名、年号抄误或闰位异）」或「待核」者计；差十日以上判抄误、释读误者不计；
-     合前后月之简若同年前后二月内皆有简合两家，则该年月名不能整体错一月，判月名、年号之讹，不计。
+     合前后月之简检闰位异：简朔合推步前（后）一月，若是实历与推步闰位不同，则自推步前（后）一闰月至该月，实历月名整段比推步
+     大（小）一月；这一段中有他简或史书合推步月名之月，闰位异不能成立，判月名、年号之讹，不计。
    - 实物（A 级）：不合即计。
 3. 不合率 p = 可能不合月数 / 检验月数（逐历表另列 Wilson 95%）。所计之月仍可能是史书之误，故偏高。
    外推用经验贝叶斯：诸历不合率先验 Beta(a, b) 按矩估计，各历后验 Beta(a+k, b+n−k)，检验月少之历向总不合率收缩。
@@ -111,7 +112,7 @@ def hanjian_months():
         if not m:
             continue
         y = -int(m.group(2)) + 1 if m.group(1) else int(m.group(2))
-        hj[(y, c[3])].append((c[11], c[12][:20]))
+        hj[(y, c[3])].append((c[11], c[12][:20], c[5]))
     return hj
 
 
@@ -126,9 +127,43 @@ def month_no(lab: str):
     return MONTH_N[m.group(2)] + (0.5 if m.group(1) else 0)
 
 
-def bracketed(conf: set, n) -> bool:
-    """月序 n 之前二月内、之后二月内皆有有证之月。"""
-    return n is not None and any(n - 2 <= c < n for c in conf) and any(n < c <= n + 2 for c in conf)
+def month_key(y: int, lab: str):
+    """简文日期 → 逐月表之（年, 月）键：「鸿嘉3年閏九月」→ (y, "闰9")。"""
+    n = month_no(lab)
+    if n is None:
+        return None
+    return (y, ("闰" if n % 1 else "") + str(int(n)))
+
+
+def leap_refuted(seq, idx, conf, key, gz, bare_leap=False) -> bool:
+    """合前后月之简能否排除闰位异：设实历只是把推步某一闰月（位置 b）移到 a（a 不越过推步相邻之闰），
+    a、b 之间各月实历月名与推步错一月。穷举 (a, b)：若无一种使简文之月（年、月名）落在简朔所合之推步月上、
+    且错开的一段中没有合推步月名之有证月，则闰位异不成立，判月名、年号之讹。简文只书「閏月」不书月数者，同年任一闰月皆合。"""
+    i = idx.get(key)
+    if i is None:
+        return False
+    leaps = [j for j in range(max(0, i - 40), min(len(seq), i + 41)) if seq[j][1].startswith("闰")]
+    targets = [j for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < len(seq) and seq[j][2] == gz]
+    if not targets:
+        return False
+    for b in leaps:
+        lo = max([j for j in leaps if j < b], default=b - 40)
+        hi = min([j for j in leaps if j > b], default=b + 40)
+        for a_ in range(lo + 1, hi):
+            if a_ == b:
+                continue
+            def actual(q):
+                if a_ < b and a_ <= q <= b:
+                    return (seq[a_ - 1][0], "闰" + seq[a_ - 1][1].lstrip("闰")) if q == a_ else seq[q - 1][:2]
+                if b < a_ and b <= q <= a_:
+                    return (seq[a_ - 1][0], "闰" + seq[a_][1].lstrip("闰")) if q == a_ else seq[q + 1][:2]
+                return seq[q][:2]
+            if not any(actual(p) == key or (bare_leap and actual(p)[0] == key[0] and actual(p)[1].startswith("闰")) for p in targets):
+                continue
+            span = range(min(a_, b), max(a_, b) + 1)
+            if not any(seq[q][:2] in conf for q in span):
+                return False
+    return True
 
 
 def hanjian_li(y: int) -> str:
@@ -163,12 +198,14 @@ def main():
                 s["res"].append((f"{r['年']}年{r['月']}月", G, resid.get(k, "证据证推步误")))
     hj_conf = 0
     hjm = hanjian_months()
-    # 同年有证之月（月序）：合前后月之简若前后二月内皆有简合两家，则该年月名不能整体错一月（闰位异），此简是月名、年号之讹
-    conf_by_year = defaultdict(set)
+    # 合前后月之简检闰位异：推步逐月序列与有证之月（汉简合两家者、逐月表有证者）
+    seq = [(int(r["年"]), r["月"], r["推步朔"]) for r in rows if -110 <= int(r["年"]) <= 240]
+    idx = {(y, m): i for i, (y, m, _) in enumerate(seq)}
+    conf = {(int(r["年"]), r["月"]) for r in rows if r["分类"] == "有证" and -110 <= int(r["年"]) <= 240}
     for (y, lab), cls in hjm.items():
-        n = month_no(lab)
-        if n and any(c == "有证" for c, _ in cls):
-            conf_by_year[y].add(n)
+        if any(c[0] == "有证" for c in cls) and month_key(y, lab):
+            conf.add(month_key(y, lab))
+    hj_leap = []
     for (y, lab), cls in hjm.items():
         if not -104 <= y <= 236:
             continue
@@ -176,16 +213,20 @@ def main():
         if li not in seg:
             continue
         e = seg[li]["ev"]["B"]
-        if any(c == "有证" for c, _ in cls):
+        if any(c[0] == "有证" for c in cls):
             e[0] += 1
             hj_conf += 1
-        elif any("合前后月" in c for c, _ in cls) and not any("待核" in c for c, _ in cls) and bracketed(conf_by_year[y], month_no(lab)):
-            e[0] += 1  # 前后皆有证：月名讹，非闰位异
-        elif any("合前后月" in c or "待核" in c for c, _ in cls):
+            continue
+        bad = [c for c in cls if "合前后月" in c[0] or "待核" in c[0]]
+        live = [c for c in bad if not ("合前后月" in c[0] and leap_refuted(seq, idx, conf, month_key(y, lab), c[2], "閏月" in c[1] or "闰月" in c[1]))]
+        if bad and not live:
+            e[0] += 1  # 闰位异不成立：月名、年号之讹
+            hj_leap.append(f"{y}年{lab}")
+        elif live:
             e[0] += 1
             e[1] += 1
-            seg[li]["res"].append((f"{y}年{lab}", "B", next(c for c, _ in cls if "合前后月" in c or "待核" in c)[:30]))
-        elif any(c.startswith("同误") for c, _ in cls):
+            seg[li]["res"].append((f"{y}年{lab}", "B", live[0][0][:30]))
+        elif any(c[0].startswith("同误") for c in cls):
             e[0] += 1
     und, qn = qinhan_undetermined()
     for li, s in seg.items():
@@ -278,7 +319,7 @@ def main():
          "- **检验等级**：A 实物（整年、单月实物历日）→ B 当时文字（汉简公文书，见 [hanjian-checks.md](hanjian-checks.md)；墓志、碑等，`data/calendar/dangshi_wenzi_shuo.csv`）→ C 史书（本纪明书朔、纪日、后修，见 [benji-checks.md](benji-checks.md)），"
          f"该级检验不足 {MIN_N} 月者往下取，三级合计仍不足者为「检验稀少」。汉初颛顼历的实物是拟合合朔改正 δ 所用（[qin-han-calendar-evaluation.md](qin-han-calendar-evaluation.md)），不是独立检验，记「实物定参」。",
          "- **推步可能不合**：证据与推步不合之月，先按 [tongwu-causes.md](tongwu-causes.md) 逐条查成因。有「据」之史文讹误（校勘记、已考讹误、判语、同书相邻朔距不可能）、纪日抽取误、平朔时代食日书朔，都是证据之误，不计；"
-         "余下之中，明书朔、当时文字与推步差一二日者（进朔、退朔、以晦为朔之类），或纪日所需月界移动一二日者，计为推步可能不合，成因不论改历之年、代推之段还是无从判断。差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计。汉简之条，判「合前后月」「待核」者计，差十日以上判抄误者不计；合前后月之简同年前后二月内皆有简合两家者，该年月名不能整体错一月（闰位异），是月名、年号之讹，亦不计。",
+         "余下之中，明书朔、当时文字与推步差一二日者（进朔、退朔、以晦为朔之类），或纪日所需月界移动一二日者，计为推步可能不合，成因不论改历之年、代推之段还是无从判断。差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计。汉简之条，判「合前后月」「待核」者计，差十日以上判抄误者不计；合前后月之简检闰位异：简朔合推步前（后）一月，若是实历闰位不同，自推步前（后）一闰月至该月实历月名整段错一月；这一段中有他简或史书合推步月名之月者，闰位异不成立，是月名、年号之讹，亦不计（" + ("、".join(hj_leap) or "今无") + "）。",
          "- **不合率**：可能不合月数 / 检验月数，区间 Wilson 95%。所计之月仍可能是史书之误，故偏高。外推时用经验贝叶斯：诸历不合率之先验按矩估计，检验月少之历向总不合率收缩，免得 0/30 之历当作 0、或按 Wilson 上界当作 10%。",
          "- **外推**：无证之月的估计错月 = 该历不合率之和。外推的前提是有证之月与无证之月同质（有证之月多是本纪记了事的月份），此前提未经检验。", "",
          "## 二、总账", "",
