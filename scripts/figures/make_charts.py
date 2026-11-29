@@ -7,7 +7,8 @@
   改正系数读 data/fit/vsop87-de406-planets.txt（与 Rust 管线所用同一文件）；
 - ΔT：Espenak–Meeus 2006 多项式（与 rust/core time::scales::delta_t 同系数）、Morrison–Stephenson 2021 逐年表（vendor/delta_t）；
 - NASA 日月食典对照、史书天象按朝代总表：data/phenomena/checks/ 与 doc/astronomy/phenomena-checks.md（脚本生成）；
-- 以本纪核验历日：doc/calendar/historical-calendar.md 的汇总表（scripts/calendar_data/verify_benji_rili.py 结果）。
+- 以本纪核验历日：doc/calendar/historical-calendar.md 的汇总表（scripts/calendar_data/verify_benji_rili.py 结果）；
+- 历日可信度逐朝代：data/calendar/rili_credibility_decades.csv（scripts/calendar_data/rili_credibility.py 结果），朝代分段与该脚本 ERAS 相同。
 
 用法（仓库根）：uv run --project scripts --only-group chapront-fit python scripts/figures/make_charts.py
 DE406 文件：vendor/jpl/de406/de406.bsp（或环境变量 DE406_BSP）。
@@ -494,6 +495,31 @@ def charts_elp_fit() -> None:
     })
 
 
+# ---------------------------------------------------------------- 历日可信度逐朝代
+
+CRED_ERAS = [(-221, -104, "秦—汉初"), (-104, 220, "两汉"), (220, 589, "魏晋南北朝"), (589, 960, "隋唐五代"), (960, 1279, "宋"),
+             (1279, 1368, "元"), (1368, 1644, "明"), (1644, 1912, "清")]  # 与 rili_credibility.py 之 ERAS 同
+
+
+def charts_credibility() -> None:
+    rows = list(csv.DictReader(l for l in open("data/calendar/rili_credibility_decades.csv", encoding="utf-8") if not l.startswith("#")))
+    names, rate = [], []
+    for a, b, n in CRED_ERAS:
+        bs = [x for x in rows if a <= int(x["十年起"]) < b]
+        t = sum(int(x["已估计月数"]) for x in bs)
+        e = sum(float(x["估计不合"]) for x in bs)
+        names.append(n)
+        rate.append(round(e / t * 100, 2) if t else 0)
+    save("rili-credibility-eras", {
+        "type": "bar",
+        "x": {"label": "时段"},
+        "y": {"label": "估计不合率", "unit": "%", "min": 0},
+        "categories": names,
+        "series": [{"name": "估计不合率", "values": rate}],
+        "caption": "主序列历日逐时段估计不合率（推步可能与当时官历不合之月的后验均值占比）",
+    })
+
+
 if __name__ == "__main__":
     charts_elp_fit()
     charts_lunation_terms()
@@ -502,4 +528,5 @@ if __name__ == "__main__":
     charts_delta_t()
     charts_nasa()
     charts_records()
+    charts_credibility()
     charts_vsop_residuals()
