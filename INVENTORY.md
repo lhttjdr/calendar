@@ -69,7 +69,7 @@
 | `guliuli` | 战国汉传六历整数推步（子正四历、夏历寅正正月含雨水；年终闰／年中无中气两法，以《中国古代历法》表 3-17、3-18 核对）与春秋鲁历（张培瑜表 3-7）；按国别接入 `push_calendar::regime_calendars`（鲁、秦、魏、楚）；`examples/guliuli_months_export.rs` 导出月表供包山楚简检验 |
 | `xixia` | 西夏历日 1120—1207（彭向前 2018 整理之 Инв.No.8085 等，`data/calendar/xixia_song_shuorun.csv` 内嵌；待考之月以宋历代） |
 | `zhuanxu` | 秦汉初颛顼历按术推步（前 366 年甲寅蔀首，冬至在十一月→文帝后元起雨水在正月置闰，后九月；以张培瑜等《中国古代历法》表 3-19—3-22 核对） |
-| `qinhan_shiyong` | 秦汉初实用历推步（−220—太初元年四月）：颛顼历置闰，合朔加改正 δ，δ 逐段由出土历日（岳麓、周家台、张家山、里耶、转引元光元年历谱，`data/calendar/qinhan_shiwu_months.csv`）定出；高祖九年七月改朔例外；主序列「颛顼历（秦汉初）」按术推步即此，逐月依据分类见 `doc/calendar/qinhan-shiwu-checks.md` |
+| `qinhan_shiyong` | 秦汉初实用历推步（−220—太初元年四月）：颛顼历置闰，合朔加改正 δ，δ 逐段由出土历日（岳麓、周家台、张家山、里耶、转引元光元年历谱与胡家草场《历》，`data/calendar/qinhan_shiwu_months.csv`、`hujiacaochang_li_months.csv`）定出，末段区间 [464, 473) 内据整理者断语取 470；高祖九年七月改朔例外；主序列「颛顼历（秦汉初）」按术推步即此，逐月依据分类见 `doc/calendar/qinhan-shiwu-checks.md` |
 | `qinhan_restore` | 第 2 层今人历表：李忠林秦汉初复原历（−220—−104；只在「今人历表优先」下取用，余作对照；与 `scripts/calendar_data/qinhan_eval/hzx.py` 同） |
 | `jindai` | 第 2 层：近现代主序列 1914—2016 按当时编算规则现算之月表（定气定朔；1914—1927 北京地方平时、1928 起东经 120°），月表 `data/calendar/jindai_months.csv` 由 `examples/jindai_months.rs` 生成，经 `push_calendar::reckon_lifa_year` 供仲裁；依据见 `doc/calendar/jindai-calendar.md` |
 | `options` / `system` | 选项与历法系统 |

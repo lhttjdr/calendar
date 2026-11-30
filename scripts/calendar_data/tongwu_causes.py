@@ -195,7 +195,8 @@ def collect_wenzi():
             key = (int(r["年"]), int(r["月"]), r["闰"] == "1")
         except ValueError:
             continue
-        if key not in SAME:
+        # 张表始于农历年 −105；此前（胡家草场《历》诸月）无张表可对，不入同误成因
+        if key not in SAME or key not in ZHANG:
             continue
         shuo_ev[key].append(dict(kind="当时文字", book="当时文字", regime="唐" if key[0] < 907 else "五代", ok=(r["朔"] == gz(ZHANG[key])), obs=r["朔"],
                                  jdn=None, grade="B", judged=False, text=r["原文"], label=r["件"].split("（")[0], lei="", eclipse="", other="",
