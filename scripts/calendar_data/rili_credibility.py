@@ -3,6 +3,7 @@
 输入（只读，均为本项目生成物）：
 - data/calendar/main_series_reckoning_months.csv（main_series_reckoning_eval 逐月表：分类、证据等级、注）
 - data/calendar/tongwu_causes.csv（同误逐条成因，scripts/calendar_data/tongwu_causes.py）
+- data/calendar/exceptions_raw_diffs.csv（史载例外表改正前的推步与现行不同之月，exceptions_raw_diffs.py）
 - doc/calendar/hanjian-checks.md（汉简公文书逐条检验表，scripts/calendar_data/hanjian_shuo_check.py；B 级当时文字）
 - doc/calendar/qinhan-shiwu-checks.md（汉初实物分段拟合：「区间未定」「段界未定」月数）
 
@@ -14,6 +15,8 @@
    - 史书（C 级）：同误之月，除去有「据」之史文讹误或纪日抽取误者、平朔时代食日书朔者；余下之中，明书朔、当时文字差一二日者，
      或纪日所需月界移动一二日者，计为推步可能不合（成因不论改历之年、代推还是无从判断；差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计）。
      ②（证据证推步误）之月亦计。
+   - 史载例外：历日已依证据改正之月，检验样本按改正前的推步计（有证、① 之月而改正前推步不同者计不合），否则改正即自证，外推偏乐观；
+     历日之「证实」不受影响。互异取错率同此：改正前推步 ≠ 张表而证据合张表者计取错，改正前推步 = 张表者不是互异样本。
    - 汉简（B 级）：同误之月中判「合前后月（月名、年号抄误或闰位异）」或「待核」者计；差十日以上判抄误、释读误者不计；
      合前后月之简检闰位异：简朔合推步前（后）一月，若是实历与推步闰位不同，则自推步前（后）一闰月至该月，实历月名整段比推步
      大（小）一月；这一段中有他简或史书合推步月名之月，闰位异不能成立，判月名、年号之讹，不计。
@@ -43,6 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MONTHS = ROOT / "data/calendar/main_series_reckoning_months.csv"
 TONGWU = ROOT / "data/calendar/tongwu_causes.csv"
 STRATA = ROOT / "data/calendar/main_series_month_strata.csv"
+RAWDIFF = ROOT / "data/calendar/exceptions_raw_diffs.csv"
 HANJIAN = ROOT / "doc/calendar/hanjian-checks.md"
 QINHAN = ROOT / "doc/calendar/qinhan-shiwu-checks.md"
 OUT_MD = ROOT / "doc/calendar/rili-credibility.md"
@@ -186,6 +190,8 @@ def main():
     # 逐月距界分层（month_strata.py）：临界 / 远界 / 不分
     layer = {(r["历"], r["年"], r["月"]): r["层"] for r in dicts(STRATA)}
     resid = tongwu_residual()
+    rawd = {(r["历"], r["年"], r["月"]): r for r in dicts(RAWDIFF)}
+    nraw = 0
     seg = OrderedDict()
     for r in rows:
         li, y = r["历"], int(r["年"])
@@ -201,6 +207,10 @@ def main():
         if f == "有证" or f.startswith("①"):
             s["ev"][G][0] += 1
             s["sv"][G]["n"][L_] += 1
+            if (li, r["年"], r["月"]) in rawd:
+                s["ev"][G][1] += 1
+                s["sv"][G]["kd"][L_] += 1
+                nraw += 1
         elif f == "同误" or f.startswith("②"):
             s["ev"][G][0] += 1
             s["sv"][G]["n"][L_] += 1
@@ -292,6 +302,10 @@ def main():
     # 两家互异而有证之月：主序列所取（逐历缺省皆取推步）对者为①、错者为②，以其比例估无证之互异月取错之率
     hd = Counter(r["分类"][0] for r in rows if r["分类"][:1] in "①②")
     hd_k, hd_n = hd["②"], hd["①"] + hd["②"]
+    # 史载例外改正前：① 而改正前推步 = 张表者不是互异；有证（证据合张表）而改正前推步 ≠ 张表者是取错
+    raw_out = sum(1 for d in rawd.values() if d["分类"].startswith("①") and d["改正前推步朔"] == d["张表朔"])
+    raw_in = sum(1 for d in rawd.values() if d["分类"] == "有证" and d["改正前推步朔"] != d["张表朔"])
+    hd_k, hd_n = hd_k + raw_in, hd_n - raw_out + raw_in
     hd_p, (hd_lo, hd_hi) = (hd_k / hd_n if hd_n else 0.5), wilson(hd_k, hd_n)
     for r in rows:
         f, k, s = r["分类"], (r["历"], r["年"], r["月"]), seg[r["历"]]
@@ -408,6 +422,8 @@ def main():
          f"该级检验不足 {MIN_N} 月者往下取，三级合计仍不足者为「检验稀少」。汉初颛顼历的实物是拟合合朔改正 δ 所用（[qin-han-calendar-evaluation.md](qin-han-calendar-evaluation.md)），不是独立检验，记「实物定参」。",
          "- **推步可能不合**：证据与推步不合之月，先按 [tongwu-causes.md](tongwu-causes.md) 逐条查成因。有「据」之史文讹误（校勘记、已考讹误、判语、同书相邻朔距不可能）、纪日抽取误、平朔时代食日书朔，都是证据之误，不计；"
          "余下之中，明书朔、当时文字与推步差一二日者（进朔、退朔、以晦为朔之类），或纪日所需月界移动一二日者，计为推步可能不合，成因不论改历之年、代推之段还是无从判断。差三日以上而无「据」者是系月、系年、干支之讹，推步不能差这么多，不计。汉简之条，判「合前后月」「待核」者计，差十日以上判抄误者不计（判语按月给，同月诸简逐简按各自之朔重算，差三日以上而不足一月者亦不计）；合前后月之简检闰位异：简朔合推步前（后）一月，若是实历闰位不同，自推步前（后）一闰月至该月实历月名整段错一月；这一段中有他简或史书合推步月名之月者，闰位异不成立，是月名、年号之讹，亦不计（" + ("、".join(hj_leap) or "今无") + "）。",
+         f"- **史载例外**：{len(rawd)} 月历日曾依证据改正（`exceptions_raw_diffs.csv`），其中有证 {nraw} 月，检验时按改正前的推步计不合；"
+         f"互异取错率同此（改正前推步与张表不同而证据合张表者 {raw_in} 月计取错，改正前推步与张表相同者 {raw_out} 月不计）。",
          "- **不合率**：可能不合月数 / 检验月数，区间 Wilson 95%。所计之月仍可能是史书之误，故偏高。外推时用经验贝叶斯：诸历不合率之先验按矩估计，检验月少之历向总不合率收缩，免得 0/30 之历当作 0、或按 Wilson 上界当作 10%。",
          "- **外推**：无证之月按距界分层外推（见「距界分层」），逐月按所在之层取率；不分层（各历一率平摊）之结果另列对照。外推的前提是同一层中有证之月与无证之月同质（有证之月多是本纪记了事的月份），此前提未经检验。", "",
          "## 二、总账", "",
