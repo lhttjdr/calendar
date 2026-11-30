@@ -157,7 +157,7 @@
 | `calendar_data/pingshuo_time.py` | 平朔诸历推步朔日之平朔时刻（移植 LiParams/ExactPingLi），同误成因与逐月分层共用 |
 | `calendar_data/rili_credibility.py` | 主序列历日可信度：读逐月检验表、同误成因、汉简与汉初实物检验，按检验等级分档估推步不合率，按距界分层（临界按历经验贝叶斯、远界诸历合并、闰位类只施于汉简检验之历）外推，合计区间后验抽样，生成 `doc/calendar/rili-credibility.md` 与逐十年 `data/calendar/rili_credibility_decades.csv`；同误成因或检验表更新后重跑 |
 | `data/calendar/dangshi_wenzi_shuo.csv` | 当时文字（墓志、碑、册文、题记，B 级）月朔逐件表：墓志库检索与既有考证转录；主序列检验与同误成因读入，一件即为证、压过史书（2026-11-28） |
-| `data/calendar/beichao_muzhi_shuo.csv` | 北朝与隋初墓志月朔转录（《新出魏晋南北朝墓志疏证》OCR，57 条），不入主序列，备分政权历检验（2026-11-29） |
+| `data/calendar/beichao_muzhi_shuo.csv` | 北朝与隋初（581—589）墓志月朔转录（《新出魏晋南北朝墓志疏证》、《西安碑林博物馆新藏墓志汇编》、《长安新出墓志》OCR，62 条），不入主序列，备分政权历检验（2026-11-29） |
 | `data/calendar/shilu_huiyao_shuo.csv` | 他朝实录、会要月朔逐条表（C 级；《宋史全文》E）：宋太宗实录、续资治通鉴长编、唐会要、宋会要辑稿、宋史全文；主序列检验、定朔考证、同误成因读入（2026-11-28） |
 | `calendar_data/qinhan_eval/qingshigao_eclipses.py` | 《清史稿》日食（时辰、食分、所次宿） |
 | `calendar_data/build_era_names_merged.py` | 合并年号表 `data/calendar/汇总/era_names_merged.csv`（主线 + 方诗铭并存政权） |
